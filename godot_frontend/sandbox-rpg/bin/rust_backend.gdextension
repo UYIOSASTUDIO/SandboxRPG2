@@ -1,0 +1,11 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.1
+
+[libraries]
+linux.debug.x86_64 = "res://bin/librust_backend.so"
+linux.release.x86_64 = "res://bin/librust_backend.so"
+windows.debug.x86_64 = "res://bin/rust_backend.dll"
+windows.release.x86_64 = "res://bin/rust_backend.dll"
+macos.debug = "res://bin/librust_backend.dylib"
+macos.release = "res://bin/librust_backend.dylib"
