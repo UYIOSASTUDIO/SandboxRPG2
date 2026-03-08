@@ -101,41 +101,39 @@ impl WorldGenerator {
         decorations
     }
 
-    /// NEU: Prüft in O(1) Zeit, ob eine globale Position begehbar ist.
+    /// Striktes Grid-Blocking: Prüft in O(1) Zeit, ob die 16x16 Kachel begehbar ist.
     #[func]
     pub fn is_position_walkable(&mut self, global_x: f32, global_y: f32) -> bool {
-        let tile_size = 32.0; // Muss exakt Ihrer Kachelgröße in Pixeln entsprechen
+        let tile_size = 16.0;
 
-        // Umrechnung von Pixeln in Tile-Grid-Koordinaten
+        // Mathematische Bestimmung der exakten Grid-Zelle
         let tile_x = (global_x / tile_size).floor() as i32;
         let tile_y = (global_y / tile_size).floor() as i32;
 
-        // Chunk-Koordinaten ermitteln (div_euclid garantiert korrekte negative Chunk-Zuordnung)
         let chunk_size_i32 = CHUNK_SIZE as i32;
         let chunk_x = tile_x.div_euclid(chunk_size_i32);
         let chunk_y = tile_y.div_euclid(chunk_size_i32);
 
-        // Chunk-Daten aus dem Speicher laden
         let chunk_data = self.get_or_generate_chunk(chunk_x, chunk_y);
 
-        // Lokalen Index im Chunk berechnen
         let local_x = tile_x.rem_euclid(chunk_size_i32);
         let local_y = tile_y.rem_euclid(chunk_size_i32);
         let index = (local_y * chunk_size_i32 + local_x) as usize;
 
-        // 1. Soliditäts-Prüfung: Wasser (Enum-Wert 0)
+        // 1. Grid-Prüfung: Ist das Feld Wasser?
         if chunk_data[index] == 0 {
             return false;
         }
 
-        // 2. Soliditäts-Prüfung: Bäume (deterministisch via Noise abfragen)
+        // 2. Grid-Prüfung: Steht ein Entity (Baum) exakt auf diesem Feld?
         let scale = 0.5;
         let noise_val = self.noise_generator.get([tile_x as f64 * scale + 1000.0, tile_y as f64 * scale + 1000.0]);
         if noise_val > 0.6 {
-            return false; // Kollision mit Baum
+            // Die gesamte Kachel ist als Wand definiert. Kein Hindurchlaufen möglich.
+            return false;
         }
 
-        true // Feld ist begehbar
+        true
     }
 
     #[inline(always)]
@@ -175,7 +173,21 @@ impl PlayerSimulation {
         self.position
     }
 
-    /// NEU: Akzeptiert nun die Welt als Parameter und prüft X- und Y-Achse separat.
+    /// Verzeihende Bounding-Box für das 16x16 Grid
+    fn get_collision_corners(pos_x: f32, pos_y: f32) -> [(f32, f32); 4] {
+        // Eine 10x10 Pixel große Box. Erlaubt flüssige Bewegung in 16x16 Gängen.
+        let half_width = 5.0;
+        let height_top = 10.0;
+        let height_bottom = 0.0; // Y-Origin ist exakt zwischen den Füßen
+
+        [
+            (pos_x - half_width, pos_y - height_top),    // Oben links
+            (pos_x + half_width, pos_y - height_top),    // Oben rechts
+            (pos_x - half_width, pos_y - height_bottom), // Unten links
+            (pos_x + half_width, pos_y - height_bottom), // Unten rechts
+        ]
+    }
+
     #[func]
     pub fn process_tick(&mut self, input_dir: Vector2, delta_time: f32, mut world: Gd<WorldGenerator>) -> Vector2 {
         let mut direction = input_dir;
@@ -185,15 +197,35 @@ impl PlayerSimulation {
         }
 
         let move_amount = direction * self.speed * delta_time;
+        let mut world_bound = world.bind_mut();
 
-        // Separierte Achsen-Kollision (Slide-Effekt an Wänden)
         let new_x = self.position.x + move_amount.x;
-        if world.bind_mut().is_position_walkable(new_x, self.position.y) {
+        let corners_x = Self::get_collision_corners(new_x, self.position.y);
+        let mut can_move_x = true;
+
+        for &(cx, cy) in &corners_x {
+            if !world_bound.is_position_walkable(cx, cy) {
+                can_move_x = false;
+                break;
+            }
+        }
+
+        if can_move_x {
             self.position.x = new_x;
         }
 
         let new_y = self.position.y + move_amount.y;
-        if world.bind_mut().is_position_walkable(self.position.x, new_y) {
+        let corners_y = Self::get_collision_corners(self.position.x, new_y);
+        let mut can_move_y = true;
+
+        for &(cx, cy) in &corners_y {
+            if !world_bound.is_position_walkable(cx, cy) {
+                can_move_y = false;
+                break;
+            }
+        }
+
+        if can_move_y {
             self.position.y = new_y;
         }
 
